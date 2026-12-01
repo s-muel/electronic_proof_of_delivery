@@ -28,6 +28,7 @@ var import_node_crypto = require("crypto");
 var project = "bajfreight-system";
 var root = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents`;
 var roles = /* @__PURE__ */ new Set(["manager_officer", "manager/officer"]);
+var officerRoles = /* @__PURE__ */ new Set(["officer", "officer in charge"]);
 var officeRoles = /* @__PURE__ */ new Set([...roles, "officer", "officer in charge", "manager", "management"]);
 var department = (profile) => String(profile?.department ?? "").trim();
 var isOfficePeer = (member, sender) => Boolean(department(sender)) && department(member) === department(sender) && member?.isActive === true && officeRoles.has(String(member.role).trim().toLowerCase());
@@ -206,8 +207,9 @@ async function handler(event) {
       }
     }
     const testSms = payload?.testSms === "true";
-    if (profile?.isActive !== true || !(testSms ? superUserRoles : roles).has(role)) {
-      return json(403, { error: testSms ? "Only active Super Users can send test SMS." : "Only active Transport Managers can use driver SMS." });
+    const canUseSms = roles.has(role) || officerRoles.has(role) && department(profile).toLowerCase() === "transport";
+    if (profile?.isActive !== true || !(testSms ? superUserRoles.has(role) : canUseSms)) {
+      return json(403, { error: testSms ? "Only active Super Users can send test SMS." : "Your account does not have access to SMS Notifier." });
     }
     if (testSms && process.env.BAJ_SMS_ALLOW_TEST !== "true") {
       return json(403, { error: "Direct test SMS is not enabled on this server." });

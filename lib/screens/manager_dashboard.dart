@@ -1,10 +1,10 @@
+import '../widgets/manager_dashboard_banners.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'purchase_approval_inbox.dart';
 
-import '../models/user_stats_model.dart';
 import '../models/waybill_model.dart';
 import '../models/waybill_stats_model.dart';
-import '../services/app_user_service.dart';
 import '../services/firebase_auth_service.dart';
 import '../services/firestore_waybill_service.dart';
 import '../services/waybill_service.dart';
@@ -27,7 +27,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   List<WaybillModel> waybills = [];
   WaybillStatsModel? dashboardStats;
   WaybillStatsModel? myWaybillStats;
-  UserStatsModel? userStats;
   String managerName = '';
   String managerUserId = '';
   String? openingCardKey;
@@ -35,6 +34,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   bool _smsOpened = false;
   bool _showFleet = false;
   bool _showWaybills = false;
+  bool _showPr = false;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   int get _totalCount => dashboardStats?.total ?? waybills.length;
@@ -81,7 +81,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     if (shouldUseFirestoreData) {
       try {
         dashboardStats = await FirestoreWaybillService.getWaybillStats();
-        userStats = await AppUserService.getUserStats();
         if (loadedManagerUserId.trim().isNotEmpty) {
           myWaybillStats = await FirestoreWaybillService.getUserWaybillStats(
             loadedManagerUserId,
@@ -215,21 +214,18 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     final summaryColumns = isWideScreen ? 6 : 2;
     final isCompactSummary = !isWideScreen;
     final effectiveMyStats = myWaybillStats ?? WaybillStatsModel.empty();
-    final effectiveUserStats = userStats ?? UserStatsModel.empty();
 
     final dashboardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ManagerHero(
-          managerName: managerName,
-          totalCount: effectiveMyStats.total,
-          deliveredCount: effectiveMyStats.readyForInvoice,
-          sentCount: effectiveMyStats.sentForInvoicing,
-          issueCount: effectiveMyStats.rejected,
-          userStats: effectiveUserStats,
+        ManagerWelcomeBanner(
+          name: managerName,
+          title: 'Manager/Officer Control Center',
+          onRefresh: loadDashboard,
           onLogout: _logout,
-          showSummary: isWideScreen,
         ),
+        const SizedBox(height: 14),
+        PendingPrBanner(onViewAll: _openPr),
         SizedBox(height: isWideScreen ? 16 : 8),
         Row(
           children: [
@@ -449,10 +445,12 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 ),
               ),
               title: Text(
-                _showWaybills
-                    ? 'Waybill Management'
+                _showPr
+                    ? 'PR Manager'
+                    : _showWaybills
+                    ? 'Waybill Manager'
                     : _showFleet
-                    ? 'Fleet Management'
+                    ? 'Fleet Manager'
                     : _showSms
                     ? 'SMS Notifier'
                     : 'Dashboard',
@@ -477,7 +475,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               fit: StackFit.expand,
               children: [
                 Offstage(
-                  offstage: _showSms || _showFleet || _showWaybills,
+                  offstage: _showSms || _showFleet || _showWaybills || _showPr,
                   child: SafeArea(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
@@ -497,10 +495,11 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   ),
                 if (_showWaybills)
                   ManagerWaybillListScreen(
-                    title: 'Waybill Management',
+                    title: 'Waybill Manager',
                     waybills: waybills,
                     embedded: true,
                   ),
+                if (_showPr) const PurchaseApprovalInbox(embedded: true),
                 if (_showFleet)
                   const Center(
                     child: Padding(
@@ -515,7 +514,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                           ),
                           SizedBox(height: 16),
                           Text(
-                            'Fleet Management',
+                            'Fleet Manager',
                             style: TextStyle(
                               fontSize: 24,
                               fontWeight: FontWeight.bold,
@@ -535,6 +534,15 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     );
   }
 
+  void _openPr() {
+    setState(() {
+      _showPr = true;
+      _showWaybills = false;
+      _showFleet = false;
+      _showSms = false;
+    });
+  }
+
   void _openSms() {
     if (widget.transportNavigation || MediaQuery.sizeOf(context).width > 900) {
       setState(() {
@@ -542,6 +550,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         _showSms = true;
         _showFleet = false;
         _showWaybills = false;
+        _showPr = false;
       });
       return;
     }
@@ -592,7 +601,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'BAJ E-POD',
+                                'BAJ ERP',
                                 style: TextStyle(
                                   color: Color(0xFF0A467F),
                                   fontSize: 16,
@@ -615,23 +624,29 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     _SidebarItem(
                       icon: Icons.dashboard_customize,
                       label: 'Dashboard',
-                      isActive: !_showSms && !_showFleet && !_showWaybills,
+                      isActive:
+                          !_showSms &&
+                          !_showFleet &&
+                          !_showWaybills &&
+                          !_showPr,
                       onTap: () => navigate(
                         () => setState(() {
                           _showSms = false;
                           _showFleet = false;
                           _showWaybills = false;
+                          _showPr = false;
                         }),
                       ),
                     ),
                     if (widget.transportNavigation) ...[
                       _SidebarItem(
                         icon: Icons.inventory_2_outlined,
-                        label: 'Waybill Management',
+                        label: 'Waybill Manager',
                         isActive: _showWaybills,
                         onTap: () => navigate(
                           () => setState(() {
                             _showWaybills = true;
+                            _showPr = false;
                             _showSms = false;
                             _showFleet = false;
                           }),
@@ -639,15 +654,22 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                       ),
                       _SidebarItem(
                         icon: Icons.local_shipping_outlined,
-                        label: 'Fleet Management',
+                        label: 'Fleet Manager',
                         isActive: _showFleet,
                         onTap: () => navigate(
                           () => setState(() {
                             _showFleet = true;
+                            _showPr = false;
                             _showSms = false;
                             _showWaybills = false;
                           }),
                         ),
+                      ),
+                      _SidebarItem(
+                        icon: Icons.request_quote_outlined,
+                        label: 'PR Manager',
+                        isActive: _showPr,
+                        onTap: () => navigate(_openPr),
                       ),
                       _SidebarItem(
                         icon: Icons.sms_outlined,
@@ -1902,346 +1924,6 @@ class _ManagerWaybillListScreenState extends State<ManagerWaybillListScreen> {
                 ? () => loadWaybillPage(pageIndex: _currentPage + 1)
                 : () => setState(() => _currentPage++),
             icon: const Icon(Icons.chevron_right),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ManagerHero extends StatelessWidget {
-  final String managerName;
-  final int totalCount;
-  final int deliveredCount;
-  final int sentCount;
-  final int issueCount;
-  final UserStatsModel userStats;
-  final VoidCallback onLogout;
-  final bool showSummary;
-
-  const _ManagerHero({
-    required this.managerName,
-    required this.totalCount,
-    required this.deliveredCount,
-    required this.sentCount,
-    required this.issueCount,
-    required this.userStats,
-    required this.onLogout,
-    required this.showSummary,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(26),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.blue.withValues(alpha: 0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isCompact = constraints.maxWidth < 860;
-          final titleSize = isCompact ? 22.0 : 23.0;
-          final compactContentWidth = isCompact
-              ? (constraints.maxWidth - 74).clamp(0.0, constraints.maxWidth)
-              : constraints.maxWidth;
-          final header = Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!isCompact) ...[
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAF3FF),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD6E4F5)),
-                  ),
-                  child: const Icon(
-                    Icons.insights,
-                    color: Color(0xFF0F5FB8),
-                    size: 30,
-                  ),
-                ),
-                const SizedBox(width: 16),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Manager Control Center',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: const Color(0xFF172033),
-                        fontSize: titleSize,
-                        fontWeight: FontWeight.bold,
-                        height: 1.1,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    if (managerName.trim().isNotEmpty) ...[
-                      Text(
-                        'Welcome, $managerName',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF172033),
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
-                    const Text(
-                      'Track your created waybills and company delivery progress.',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Color(0xFF5B718C)),
-                    ),
-                  ],
-                ),
-              ),
-              if (isCompact) ...[
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  onPressed: onLogout,
-                  tooltip: 'Logout',
-                  icon: const Icon(Icons.logout, size: 20),
-                ),
-              ],
-            ],
-          );
-
-          if (!showSummary) return header;
-
-          final summary = Column(
-            crossAxisAlignment: isCompact
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.end,
-            children: [
-              _HeroPillRow(
-                isCompact: isCompact,
-                pills: [
-                  _HeroPill(
-                    label: 'Total',
-                    value: totalCount.toString(),
-                    icon: Icons.inventory_2,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Delivered',
-                    value: deliveredCount.toString(),
-                    icon: Icons.local_shipping,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Sent',
-                    value: sentCount.toString(),
-                    icon: Icons.outbox_rounded,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Rejected',
-                    value: issueCount.toString(),
-                    icon: Icons.report_problem,
-                    isCompact: isCompact,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _UserHeroPill(
-                    label: 'Active Users',
-                    value: userStats.active,
-                    isEmphasized: true,
-                  ),
-                  const _UserHeroPill(label: 'Directors', value: 3),
-                  _UserHeroPill(label: 'Drivers', value: userStats.drivers),
-                  _UserHeroPill(label: 'Officers', value: userStats.officers),
-                  _UserHeroPill(
-                    label: 'Management',
-                    value: userStats.management,
-                  ),
-                  _UserHeroPill(label: 'Accounts', value: userStats.accounts),
-                ],
-              ),
-            ],
-          );
-
-          if (isCompact) {
-            return SizedBox(
-              width: compactContentWidth,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [header, const SizedBox(height: 16), summary],
-              ),
-            );
-          }
-
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: header),
-              const SizedBox(width: 18),
-              Flexible(child: summary),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _UserHeroPill extends StatelessWidget {
-  final String label;
-  final int value;
-  final bool isEmphasized;
-
-  const _UserHeroPill({
-    required this.label,
-    required this.value,
-    this.isEmphasized = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isCompact = MediaQuery.of(context).size.width < 430;
-    final horizontalPadding = isCompact ? 8.0 : 10.0;
-    final verticalPadding = isCompact ? 5.0 : 6.0;
-
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: horizontalPadding,
-        vertical: verticalPadding,
-      ),
-      decoration: BoxDecoration(
-        color: isEmphasized ? const Color(0xFFEAF3FF) : const Color(0xFFF6FAFF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: isEmphasized
-              ? const Color(0xFFBBD5F5)
-              : const Color(0xFFDDE8F6),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            value.toString(),
-            style: TextStyle(
-              color: isEmphasized
-                  ? const Color(0xFF0F5FB8)
-                  : const Color(0xFF5B718C),
-              fontSize: isCompact ? 12 : (isEmphasized ? 14 : 13),
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          SizedBox(width: isCompact ? 4 : 5),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: isEmphasized
-                  ? const Color(0xFF274C77)
-                  : const Color(0xFF5B718C),
-              fontSize: isCompact ? 10.5 : 12,
-              fontWeight: isEmphasized ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroPillRow extends StatelessWidget {
-  final bool isCompact;
-  final List<Widget> pills;
-
-  const _HeroPillRow({required this.isCompact, required this.pills});
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isCompact) {
-      return Wrap(spacing: 10, runSpacing: 10, children: pills);
-    }
-
-    return Row(
-      children: [
-        for (var index = 0; index < pills.length; index++) ...[
-          if (index > 0) const SizedBox(width: 6),
-          Expanded(child: pills[index]),
-        ],
-      ],
-    );
-  }
-}
-
-class _HeroPill extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final bool isCompact;
-
-  const _HeroPill({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.isCompact = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: isCompact ? 5 : 13,
-        vertical: isCompact ? 8 : 10,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEAF3FF),
-        borderRadius: BorderRadius.circular(isCompact ? 14 : 18),
-        border: Border.all(color: const Color(0xFFD6E4F5)),
-      ),
-      child: Row(
-        mainAxisSize: isCompact ? MainAxisSize.max : MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (!isCompact) ...[
-            Icon(icon, color: const Color(0xFF0F5FB8), size: 18),
-            const SizedBox(width: 8),
-          ],
-          Text(
-            value,
-            style: TextStyle(
-              color: const Color(0xFF0F5FB8),
-              fontSize: isCompact ? 13 : 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          SizedBox(width: isCompact ? 3 : 6),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: const Color(0xFF34465C),
-              fontSize: isCompact ? 10 : null,
-              fontWeight: FontWeight.w600,
-            ),
           ),
         ],
       ),

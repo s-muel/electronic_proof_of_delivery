@@ -10,6 +10,7 @@ import '../widgets/network_status_bar.dart';
 import 'login_screen.dart';
 import 'create_waybill_screen.dart';
 import 'manager_sms_screen.dart';
+import 'purchase_requisitions_screen.dart';
 import 'view_waybills_screen.dart';
 
 class OfficerDashboard extends StatefulWidget {
@@ -440,7 +441,7 @@ class _OfficerDashboardState extends State<OfficerDashboard> {
                       child: Text('Fleet Management is coming soon.'),
                     ),
                   if (_section == _OfficerSection.purchaseRequests)
-                    const _PurchaseRequestWorkspace(),
+                    const PurchaseRequisitionsScreen(),
                   if (_smsOpened)
                     Offstage(
                       offstage: _section != _OfficerSection.sms,
@@ -493,7 +494,7 @@ class _OfficerDashboardState extends State<OfficerDashboard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'BAJ E-POD',
+                          'BAJ ERP',
                           style: TextStyle(
                             color: Color(0xFF0A467F),
                             fontSize: 16,
@@ -630,30 +631,11 @@ enum _OfficerSection {
   dashboard('Dashboard'),
   waybills('Waybill Management'),
   fleet('Fleet Management'),
-  purchaseRequests('PR Manager'),
+  purchaseRequests('PR Management'),
   sms('SMS Notifier');
 
   const _OfficerSection(this.label);
   final String label;
-}
-
-class _PurchaseRequestWorkspace extends StatelessWidget {
-  const _PurchaseRequestWorkspace();
-
-  @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      Text(
-        'Purchase Requisitions',
-        style: Theme.of(context).textTheme.headlineSmall,
-      ),
-      const SizedBox(height: 8),
-      const Text(
-        'Purchase requisition creation and approvals are coming soon.',
-      ),
-    ],
-  );
 }
 
 class _SidebarItem extends StatelessWidget {

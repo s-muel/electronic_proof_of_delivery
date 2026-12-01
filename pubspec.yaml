@@ -35,6 +35,7 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   printing: ^5.14.3
+  pdf: ^3.12.0
   signature: ^6.3.0
   hive_flutter: ^1.1.0
   http: ^1.6.0
@@ -45,6 +46,7 @@ dependencies:
   cloud_firestore: ^6.3.0
   mailer: ^7.1.0
   shared_preferences: ^2.5.5
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:

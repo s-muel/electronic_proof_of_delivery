@@ -1,16 +1,16 @@
+import '../widgets/manager_dashboard_banners.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../models/user_stats_model.dart';
 import '../models/waybill_model.dart';
 import '../models/waybill_stats_model.dart';
-import '../services/app_user_service.dart';
 import '../services/firebase_auth_service.dart';
 import '../services/firestore_waybill_service.dart';
 import '../services/waybill_service.dart';
 import '../utils/platform_flags.dart';
 import 'login_screen.dart';
 import 'waybill_details_screen.dart';
+import 'purchase_approval_inbox.dart';
 
 class ManagementDashboard extends StatefulWidget {
   const ManagementDashboard({super.key});
@@ -20,9 +20,15 @@ class ManagementDashboard extends StatefulWidget {
 }
 
 class _ManagementDashboardState extends State<ManagementDashboard> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  int _section = 0;
+  void _selectSection(int section) {
+    _scaffoldKey.currentState?.closeDrawer();
+    setState(() => _section = section);
+  }
+
   List<WaybillModel> waybills = [];
   WaybillStatsModel? dashboardStats;
-  UserStatsModel? userStats;
   String managerName = '';
   String? openingCardKey;
 
@@ -67,7 +73,6 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
     if (shouldUseFirestoreData) {
       try {
         dashboardStats = await FirestoreWaybillService.getWaybillStats();
-        userStats = await AppUserService.getUserStats();
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -186,19 +191,20 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
     final isTablet = screenWidth >= 600 && !isWideScreen;
     final summaryColumns = isWideScreen ? 6 : (isTablet ? 2 : 1);
     final summaryAspectRatio = isWideScreen ? 1.85 : (isTablet ? 2.35 : 3.6);
-    final effectiveUserStats = userStats ?? UserStatsModel.empty();
 
     final dashboardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ManagementHero(
-          managerName: managerName,
-          totalCount: _totalCount,
-          deliveredCount: _deliveredCount,
-          sentCount: _sentForInvoicingCount,
-          issueCount: _rejectedCount,
-          userStats: effectiveUserStats,
+        ManagerWelcomeBanner(
+          name: managerName,
+          title: 'Management Control Center',
+          onRefresh: loadDashboard,
           onLogout: _logout,
+        ),
+        const SizedBox(height: 14),
+        PendingPrBanner(
+          onViewAll: () => _selectSection(3),
+          showApprovingManager: true,
         ),
         const SizedBox(height: 16),
         Row(
@@ -318,6 +324,20 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
     );
 
     return Scaffold(
+      key: _scaffoldKey,
+      appBar: isWideScreen
+          ? null
+          : AppBar(
+              title: Text(
+                [
+                  'Dashboard',
+                  'Waybill Manager',
+                  'Fleet Manager',
+                  'PR Manager',
+                ][_section],
+              ),
+            ),
+      drawer: isWideScreen ? null : Drawer(child: _buildSidebar(context)),
       backgroundColor: const Color(0xFFF4F7FB),
       body: Row(
         children: [
@@ -331,7 +351,21 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
                   isWideScreen ? 22 : 14,
                   16,
                 ),
-                child: SingleChildScrollView(child: dashboardContent),
+                child: switch (_section) {
+                  1 => ManagementWaybillListScreen(
+                    title: 'All Waybills',
+                    waybills: waybills,
+                    embedded: true,
+                  ),
+                  2 => const Center(
+                    child: Text('Fleet Manager is coming soon.'),
+                  ),
+                  3 => const PurchaseApprovalInbox(
+                    embedded: true,
+                    managementMode: true,
+                  ),
+                  _ => SingleChildScrollView(child: dashboardContent),
+                },
               ),
             ),
           ),
@@ -370,7 +404,7 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'BAJ E-POD',
+                          'BAJ ERP',
                           style: TextStyle(
                             color: Color(0xFF0A467F),
                             fontSize: 16,
@@ -393,38 +427,26 @@ class _ManagementDashboardState extends State<ManagementDashboard> {
               _SidebarItem(
                 icon: Icons.dashboard_customize,
                 label: 'Dashboard',
-                isActive: true,
-                onTap: () {},
+                isActive: _section == 0,
+                onTap: () => _selectSection(0),
               ),
               _SidebarItem(
                 icon: Icons.inventory_2,
-                label: 'All Waybills',
-                onTap: _openAllWaybills,
-              ),
-              _SidebarItem(
-                icon: Icons.pending_actions,
-                label: 'Pending',
-                onTap: _openPendingWaybills,
+                label: 'Waybill Manager',
+                isActive: _section == 1,
+                onTap: () => _selectSection(1),
               ),
               _SidebarItem(
                 icon: Icons.local_shipping,
-                label: 'Delivered',
-                onTap: _openDeliveredWaybills,
+                label: 'Fleet Manager',
+                isActive: _section == 2,
+                onTap: () => _selectSection(2),
               ),
               _SidebarItem(
-                icon: Icons.done_all,
-                label: 'Invoiced',
-                onTap: _openInvoicedWaybills,
-              ),
-              _SidebarItem(
-                icon: Icons.outbox_rounded,
-                label: 'Sent for Invoicing',
-                onTap: _openSentForInvoicingWaybills,
-              ),
-              _SidebarItem(
-                icon: Icons.report_problem,
-                label: 'Rejected',
-                onTap: _openRejectedWaybills,
+                icon: Icons.request_quote_outlined,
+                label: 'PR Manager',
+                isActive: _section == 3,
+                onTap: () => _selectSection(3),
               ),
               const Spacer(),
               Container(
@@ -604,6 +626,7 @@ class _SidebarItem extends StatelessWidget {
 }
 
 class ManagementWaybillListScreen extends StatefulWidget {
+  final bool embedded;
   final String title;
   final List<WaybillModel> waybills;
   final String? serverStatusFilter;
@@ -612,6 +635,7 @@ class ManagementWaybillListScreen extends StatefulWidget {
 
   const ManagementWaybillListScreen({
     super.key,
+    this.embedded = false,
     required this.title,
     required this.waybills,
     this.serverStatusFilter,
@@ -1036,8 +1060,6 @@ class _ManagementWaybillListScreenState
 
   @override
   Widget build(BuildContext context) {
-    final isWideScreen = MediaQuery.of(context).size.width > 850;
-
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FB),
       body: Padding(
@@ -1055,13 +1077,15 @@ class _ManagementWaybillListScreenState
               ),
               child: Row(
                 children: [
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back),
-                    tooltip: 'Back',
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 8),
+                  if (!widget.embedded) ...[
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back),
+                      tooltip: 'Back',
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1150,9 +1174,12 @@ class _ManagementWaybillListScreenState
                   : Column(
                       children: [
                         Expanded(
-                          child: isWideScreen
-                              ? _buildTableView()
-                              : _buildCardList(),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) =>
+                                constraints.maxWidth > 824
+                                ? _buildTableView()
+                                : _buildCardList(),
+                          ),
                         ),
                         if (shouldPaginate) ...[
                           const SizedBox(height: 12),
@@ -1519,325 +1546,6 @@ class _ManagementWaybillListScreenState
                 ? () => loadWaybillPage(pageIndex: _currentPage + 1)
                 : () => setState(() => _currentPage++),
             icon: const Icon(Icons.chevron_right),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ManagementHero extends StatelessWidget {
-  final String managerName;
-  final int totalCount;
-  final int deliveredCount;
-  final int sentCount;
-  final int issueCount;
-  final UserStatsModel userStats;
-  final VoidCallback onLogout;
-
-  const _ManagementHero({
-    required this.managerName,
-    required this.totalCount,
-    required this.deliveredCount,
-    required this.sentCount,
-    required this.issueCount,
-    required this.userStats,
-    required this.onLogout,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(26),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.blue.withValues(alpha: 0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isCompact = constraints.maxWidth < 860;
-          final titleSize = isCompact ? 22.0 : 23.0;
-          final header = Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAF3FF),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFD6E4F5)),
-                ),
-                child: const Icon(
-                  Icons.insights,
-                  color: Color(0xFF0F5FB8),
-                  size: 30,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Management Control Center',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: const Color(0xFF172033),
-                        fontSize: titleSize,
-                        fontWeight: FontWeight.bold,
-                        height: 1.1,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    if (managerName.trim().isNotEmpty) ...[
-                      Text(
-                        'Welcome, $managerName',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF172033),
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
-                    const Text(
-                      'Monitor company deliveries, invoice movement, and exceptions.',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Color(0xFF5B718C)),
-                    ),
-                  ],
-                ),
-              ),
-              if (isCompact) ...[
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  onPressed: onLogout,
-                  tooltip: 'Logout',
-                  icon: const Icon(Icons.logout, size: 20),
-                ),
-              ],
-            ],
-          );
-
-          final summary = Column(
-            crossAxisAlignment: isCompact
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.end,
-            children: [
-              _HeroPillRow(
-                isCompact: isCompact,
-                pills: [
-                  _HeroPill(
-                    label: 'Total',
-                    value: totalCount.toString(),
-                    icon: Icons.inventory_2,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Delivered',
-                    value: deliveredCount.toString(),
-                    icon: Icons.local_shipping,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Sent',
-                    value: sentCount.toString(),
-                    icon: Icons.outbox_rounded,
-                    isCompact: isCompact,
-                  ),
-                  _HeroPill(
-                    label: 'Rejected',
-                    value: issueCount.toString(),
-                    icon: Icons.report_problem,
-                    isCompact: isCompact,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _UserHeroPill(
-                    label: 'Active Users',
-                    value: userStats.active,
-                    isEmphasized: true,
-                  ),
-                  const _UserHeroPill(label: 'Directors', value: 3),
-                  _UserHeroPill(label: 'Drivers', value: userStats.drivers),
-                  _UserHeroPill(label: 'Officers', value: userStats.officers),
-                  _UserHeroPill(
-                    label: 'Management',
-                    value: userStats.management,
-                  ),
-                  _UserHeroPill(label: 'Accounts', value: userStats.accounts),
-                ],
-              ),
-            ],
-          );
-
-          if (isCompact) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [header, const SizedBox(height: 16), summary],
-            );
-          }
-
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: header),
-              const SizedBox(width: 18),
-              Flexible(child: summary),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _UserHeroPill extends StatelessWidget {
-  final String label;
-  final int value;
-  final bool isEmphasized;
-
-  const _UserHeroPill({
-    required this.label,
-    required this.value,
-    this.isEmphasized = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isEmphasized ? const Color(0xFFEAF3FF) : const Color(0xFFF6FAFF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: isEmphasized
-              ? const Color(0xFFBBD5F5)
-              : const Color(0xFFDDE8F6),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            value.toString(),
-            style: TextStyle(
-              color: isEmphasized
-                  ? const Color(0xFF0F5FB8)
-                  : const Color(0xFF5B718C),
-              fontSize: isEmphasized ? 14 : 13,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              color: isEmphasized
-                  ? const Color(0xFF274C77)
-                  : const Color(0xFF5B718C),
-              fontSize: 12,
-              fontWeight: isEmphasized ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroPillRow extends StatelessWidget {
-  final bool isCompact;
-  final List<Widget> pills;
-
-  const _HeroPillRow({required this.isCompact, required this.pills});
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isCompact) {
-      return Wrap(spacing: 10, runSpacing: 10, children: pills);
-    }
-
-    return Row(
-      children: [
-        for (var index = 0; index < pills.length; index++) ...[
-          if (index > 0) const SizedBox(width: 6),
-          Expanded(child: pills[index]),
-        ],
-      ],
-    );
-  }
-}
-
-class _HeroPill extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final bool isCompact;
-
-  const _HeroPill({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.isCompact = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: isCompact ? 5 : 13,
-        vertical: isCompact ? 8 : 10,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEAF3FF),
-        borderRadius: BorderRadius.circular(isCompact ? 14 : 18),
-        border: Border.all(color: const Color(0xFFD6E4F5)),
-      ),
-      child: Row(
-        mainAxisSize: isCompact ? MainAxisSize.max : MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (!isCompact) ...[
-            Icon(icon, color: const Color(0xFF0F5FB8), size: 18),
-            const SizedBox(width: 8),
-          ],
-          Text(
-            value,
-            style: TextStyle(
-              color: const Color(0xFF0F5FB8),
-              fontSize: isCompact ? 13 : 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          SizedBox(width: isCompact ? 3 : 6),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: const Color(0xFF34465C),
-              fontSize: isCompact ? 10 : null,
-              fontWeight: FontWeight.w600,
-            ),
           ),
         ],
       ),

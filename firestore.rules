@@ -1,0 +1,437 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserProfile().data.isActive == true;
+    }
+
+    function hasRole(roles) {
+      return isActiveUser()
+        && currentUserProfile().data.role in roles;
+    }
+
+    function isSuperUser() {
+      return hasRole(['super_user']);
+    }
+
+    function isOfficer() {
+      return hasRole(['officer']);
+    }
+
+    function isManagerOfficer() {
+      return hasRole(['manager_officer']);
+    }
+
+    function isDriver() {
+      return hasRole(['driver']);
+    }
+
+    function isDriverProfile() {
+      return resource.data.role == 'driver';
+    }
+
+    function canReadWaybill() {
+      return hasRole([
+          'accounts',
+          'manager',
+          'management',
+          'manager_officer',
+          'super_user'
+        ])
+        || (isDriver() && resource.data.assignedDriverId == request.auth.uid)
+        || (
+          hasRole(['officer', 'manager_officer'])
+          && resource.data.createdByUserId == request.auth.uid
+        );
+    }
+
+    function canCreateWaybill() {
+      return isSuperUser()
+        || (
+          hasRole(['officer', 'manager_officer'])
+          && request.resource.data.createdByUserId == request.auth.uid
+        );
+    }
+
+    function canUpdateWaybill() {
+      return hasRole(['accounts', 'super_user', 'manager','manager_officer'])
+        || (isDriver() && resource.data.assignedDriverId == request.auth.uid)
+        || (
+          hasRole(['officer', 'manager_officer'])
+          && resource.data.createdByUserId == request.auth.uid
+          && request.resource.data.createdByUserId == resource.data.createdByUserId
+        );
+    }
+
+    match /purchaseRequisitions/{requestId} {
+      function canRequestPurchase() {
+        return hasRole([
+          'officer', 'officer in charge', 'manager_officer',
+          'manager/officer', 'manager', 'management', 'accounts', 'super_user'
+        ]);
+      }
+
+      function isProcurementReviewer() {
+        return hasRole(['officer', 'officer in charge', 'manager_officer',
+          'manager/officer', 'manager', 'management'])
+          && currentUserProfile().data.department == 'Procurement';
+      }
+
+      function canViewRequest() {
+        return resource.data.requestedByUserId == request.auth.uid
+          || (resource.data.get('approvalManagerId', '') == request.auth.uid
+            && resource.data.department == currentUserProfile().data.department
+            && hasRole(['manager', 'management', 'manager_officer', 'manager/officer']))
+          || (resource.data.get('approvalDirectorId', '') == request.auth.uid
+            && hasRole(['management']))
+          || isSuperUser()
+          || (isProcurementReviewer()
+            && resource.data.status in ['Pending Approvals', 'Ready to Submit',
+              'Submitted', 'Received', 'Evaluation & Selection', 'Review & Approval', 'PO Ready']);
+      }
+
+      function procurementVersionValid() {
+        return request.resource.data.procurement.version is int
+          && request.resource.data.procurement.version == resource.data.get('procurement', {}).get('version', 0) + 1;
+      }
+
+      function approvedPr() {
+        return resource.data.managerApproval.status == 'approved'
+          && resource.data.directorApproval.status == 'approved';
+      }
+
+      function validProcurementData() {
+        return request.resource.data.procurement.keys().hasOnly(['version', 'quotes', 'quoteIds', 'selectedQuoteId', 'selectionReason', 'review'])
+          && request.resource.data.procurement.quotes is list
+          && request.resource.data.procurement.quoteIds is list
+          && request.resource.data.procurement.quotes.size() == request.resource.data.procurement.quoteIds.size()
+          && request.resource.data.procurement.selectionReason is string
+          && (request.resource.data.procurement.selectedQuoteId == null
+            || request.resource.data.procurement.selectedQuoteId in request.resource.data.procurement.quoteIds);
+      }
+
+      allow update: if isProcurementReviewer() && approvedPr()
+        && resource.data.status in ['Submitted', 'Received', 'Evaluation & Selection']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['procurement', 'status', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && procurementVersionValid() && validProcurementData()
+        && (
+          (request.resource.data.status in ['Received', 'Evaluation & Selection']
+            && request.resource.data.procurement.get('review', null) == resource.data.get('procurement', {}).get('review', null))
+          || (request.resource.data.status == 'Review & Approval'
+            && request.resource.data.procurement.selectedQuoteId is string
+            && request.resource.data.procurement.selectionReason.size() > 0
+            && request.resource.data.procurement.review.keys().hasOnly(['status', 'managerId', 'managerName', 'submittedBy', 'submittedAt'])
+            && request.resource.data.procurement.review.status == 'pending'
+            && request.resource.data.procurement.review.submittedBy == request.auth.uid
+            && request.resource.data.procurement.review.submittedAt == request.time
+            && request.resource.data.procurement.review.managerId != request.auth.uid
+            && get(/databases/$(database)/documents/users/$(request.resource.data.procurement.review.managerId)).data.isActive == true
+            && get(/databases/$(database)/documents/users/$(request.resource.data.procurement.review.managerId)).data.department == 'Procurement'
+            && get(/databases/$(database)/documents/users/$(request.resource.data.procurement.review.managerId)).data.role in ['manager', 'management', 'manager_officer', 'manager/officer']
+            && request.resource.data.procurement.review.managerName == get(/databases/$(database)/documents/users/$(request.resource.data.procurement.review.managerId)).data.fullName)
+        );
+
+      allow update: if isProcurementReviewer() && hasRole(['manager', 'management', 'manager_officer', 'manager/officer'])
+        && approvedPr() && resource.data.status == 'Review & Approval'
+        && resource.data.procurement.review.status == 'pending'
+        && resource.data.procurement.review.managerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['procurement', 'status', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time && procurementVersionValid()
+        && request.resource.data.procurement.diff(resource.data.procurement).affectedKeys().hasOnly(['version', 'review'])
+        && request.resource.data.procurement.review.diff(resource.data.procurement.review).affectedKeys().hasOnly(['status', 'message', 'reviewedBy', 'reviewedByName', 'reviewedAt'])
+        && request.resource.data.procurement.review.reviewedBy == request.auth.uid
+        && request.resource.data.procurement.review.reviewedByName == currentUserProfile().data.fullName
+        && request.resource.data.procurement.review.reviewedAt == request.time
+        && request.resource.data.procurement.review.message is string
+        && ((request.resource.data.status == 'PO Ready' && request.resource.data.procurement.review.status == 'approved')
+          || (request.resource.data.status == 'Evaluation & Selection' && request.resource.data.procurement.review.status == 'returned' && request.resource.data.procurement.review.message.size() > 0));
+
+      function validDraft() {
+        return request.resource.data.keys().hasOnly([
+          'title', 'requestType', 'purpose', 'capitalItem', 'otherPurpose',
+          'fileNumber', 'mwrNumber', 'requiredDate', 'serviceDetails', 'comments',
+          'items', 'status', 'requestedByUserId', 'requestedByName',
+          'department', 'createdAt', 'updatedAt',
+          'prNumber', 'prYear', 'prSequence',
+          'approvalManagerId', 'approvalManagerName', 'sentForApprovalAt',
+          'actionRequired', 'managerApproval', 'directorApproval'
+        ])
+          && (request.resource.data.status in ['Drafts', 'Action Required'] || (
+            request.resource.data.status == 'Pending Approvals'
+            && request.resource.data.approvalManagerId is string
+            && request.resource.data.approvalManagerId != request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(request.resource.data.approvalManagerId))
+            && get(/databases/$(database)/documents/users/$(request.resource.data.approvalManagerId)).data.isActive == true
+            && get(/databases/$(database)/documents/users/$(request.resource.data.approvalManagerId)).data.department == currentUserProfile().data.department
+            && get(/databases/$(database)/documents/users/$(request.resource.data.approvalManagerId)).data.role in ['manager', 'management', 'manager_officer', 'manager/officer']
+            && (request.resource.data.sentForApprovalAt == request.time
+              || (exists(/databases/$(database)/documents/purchaseRequisitions/$(requestId))
+                && resource.data.status == 'Pending Approvals'
+                && request.resource.data.sentForApprovalAt == resource.data.sentForApprovalAt))
+          ))
+          && request.resource.data.requestedByUserId == request.auth.uid
+          && request.resource.data.requestedByName == currentUserProfile().data.fullName
+          && request.resource.data.department == currentUserProfile().data.department
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.requestType in ['Product', 'Service']
+          && request.resource.data.items is list
+          && request.resource.data.prNumber is string
+          && request.resource.data.prYear is int
+          && request.resource.data.prSequence is int
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      allow get: if isActiveUser() && (
+        (!exists(/databases/$(database)/documents/purchaseRequisitions/$(requestId))
+          && canRequestPurchase()) || canViewRequest()
+      );
+      allow list: if isActiveUser() && canViewRequest();
+      allow create: if canRequestPurchase() && validDraft()
+        && request.resource.data.status in ['Drafts', 'Pending Approvals']
+        && !request.resource.data.keys().hasAny(['managerApproval', 'directorApproval', 'actionRequired'])
+        && request.resource.data.createdAt == request.time;
+      allow update: if canRequestPurchase()
+        && resource.data.requestedByUserId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'requestType', 'purpose', 'capitalItem', 'otherPurpose',
+          'fileNumber', 'mwrNumber', 'requiredDate', 'serviceDetails', 'comments', 'items',
+          'updatedAt', 'status', 'approvalManagerId', 'approvalManagerName', 'sentForApprovalAt',
+          'prNumber', 'prYear', 'prSequence', 'requestedByName', 'department'
+        ])
+        && (resource.data.status == 'Drafts'
+          || (resource.data.status == 'Action Required'
+            && resource.data.actionRequired.get('targetUserId', resource.data.requestedByUserId) == request.auth.uid)
+          || (
+          resource.data.status == 'Pending Approvals'
+          && resource.data.get('managerApproval', {}).get('status', '') != 'approved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title', 'requestType', 'purpose', 'capitalItem', 'otherPurpose',
+            'fileNumber', 'mwrNumber', 'requiredDate', 'serviceDetails',
+            'comments', 'items', 'updatedAt'
+          ])
+        ))
+        && validDraft()
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (!('prNumber' in resource.data) || (
+          request.resource.data.prNumber == resource.data.prNumber
+          && request.resource.data.prYear == resource.data.prYear
+          && request.resource.data.prSequence == resource.data.prSequence
+        ));
+
+      function canReviewAsManager() {
+        return hasRole(['manager', 'management', 'manager_officer', 'manager/officer'])
+          && resource.data.approvalManagerId == request.auth.uid
+          && resource.data.requestedByUserId != request.auth.uid
+          && resource.data.department == currentUserProfile().data.department
+          && resource.data.status == 'Pending Approvals'
+          && resource.data.get('managerApproval', {}).get('status', '') != 'approved'
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      allow update: if canReviewAsManager() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'actionRequired'])
+          && request.resource.data.status == 'Action Required'
+          && request.resource.data.actionRequired.keys().hasOnly(['message', 'byUserId', 'byName', 'targetUserId', 'createdAt'])
+          && request.resource.data.actionRequired.targetUserId == resource.data.requestedByUserId
+          && request.resource.data.actionRequired.message is string
+          && request.resource.data.actionRequired.message.size() > 0
+          && request.resource.data.actionRequired.message.size() <= 2000
+          && request.resource.data.actionRequired.byUserId == request.auth.uid
+          && request.resource.data.actionRequired.byName == currentUserProfile().data.fullName
+          && request.resource.data.actionRequired.createdAt == request.time)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'managerApproval', 'approvalDirectorId', 'approvalDirectorName'])
+          && request.resource.data.approvalDirectorId is string
+          && request.resource.data.approvalDirectorId != request.auth.uid
+          && request.resource.data.approvalDirectorId != resource.data.requestedByUserId
+          && get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.role == 'management'
+          && get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.isActive == true
+          && request.resource.data.approvalDirectorName == get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.fullName
+          && request.resource.data.managerApproval.keys().hasOnly(['status', 'userId', 'name', 'title', 'approvedAt'])
+          && request.resource.data.managerApproval.status == 'approved'
+          && request.resource.data.managerApproval.userId == request.auth.uid
+          && request.resource.data.managerApproval.name == currentUserProfile().data.fullName
+          && request.resource.data.managerApproval.title == 'Departmental Manager'
+          && request.resource.data.managerApproval.approvedAt == request.time
+          && request.resource.data.status == (resource.data.get('directorApproval', {}).get('status', '') == 'approved' ? 'Submitted' : 'Pending Approvals'))
+      );
+
+      allow update: if hasRole(['management'])
+        && resource.data.get('approvalDirectorId', '') == request.auth.uid
+        && resource.data.requestedByUserId != request.auth.uid
+        && resource.data.status == 'Pending Approvals'
+        && resource.data.managerApproval.status == 'approved'
+        && resource.data.get('directorApproval', {}).get('status', '') != 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'submittedAt', 'directorApproval'])
+        && request.resource.data.status == 'Submitted'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.submittedAt == request.time
+        && request.resource.data.directorApproval.keys().hasOnly(['status', 'userId', 'name', 'title', 'approvedAt'])
+        && request.resource.data.directorApproval.status == 'approved'
+        && request.resource.data.directorApproval.userId == request.auth.uid
+        && request.resource.data.directorApproval.name == currentUserProfile().data.fullName
+        && request.resource.data.directorApproval.title == 'Director'
+        && request.resource.data.directorApproval.approvedAt == request.time;
+
+      allow update: if hasRole(['management'])
+        && resource.data.get('approvalDirectorId', '') == request.auth.uid
+        && resource.data.status == 'Pending Approvals'
+        && resource.data.managerApproval.status == 'approved'
+        && resource.data.get('directorApproval', {}).get('status', '') != 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'actionRequired', 'actionResponse'])
+        && request.resource.data.status == 'Action Required'
+        && request.resource.data.updatedAt == request.time
+        && !('actionResponse' in request.resource.data)
+        && request.resource.data.actionRequired.keys().hasOnly(['message', 'byUserId', 'byName', 'targetUserId', 'createdAt'])
+        && request.resource.data.actionRequired.message is string
+        && request.resource.data.actionRequired.message.size() > 0
+        && request.resource.data.actionRequired.message.size() <= 2000
+        && request.resource.data.actionRequired.byUserId == request.auth.uid
+        && request.resource.data.actionRequired.byName == currentUserProfile().data.fullName
+        && request.resource.data.actionRequired.targetUserId == resource.data.approvalManagerId
+        && request.resource.data.actionRequired.createdAt == request.time;
+
+      allow update: if hasRole(['manager', 'management', 'manager_officer', 'manager/officer'])
+        && resource.data.approvalManagerId == request.auth.uid
+        && resource.data.department == currentUserProfile().data.department
+        && resource.data.status == 'Action Required'
+        && resource.data.actionRequired.targetUserId == request.auth.uid
+        && resource.data.actionRequired.byUserId == resource.data.approvalDirectorId
+        && resource.data.managerApproval.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'actionResponse'])
+        && request.resource.data.status == 'Pending Approvals'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.actionResponse.keys().hasOnly(['message', 'byUserId', 'byName', 'createdAt'])
+        && request.resource.data.actionResponse.message is string
+        && request.resource.data.actionResponse.message.size() > 0
+        && request.resource.data.actionResponse.message.size() <= 2000
+        && request.resource.data.actionResponse.byUserId == request.auth.uid
+        && request.resource.data.actionResponse.byName == currentUserProfile().data.fullName
+        && request.resource.data.actionResponse.createdAt == request.time;
+
+      allow update: if hasRole(['manager', 'management', 'manager_officer', 'manager/officer'])
+        && resource.data.approvalManagerId == request.auth.uid
+        && resource.data.department == currentUserProfile().data.department
+        && resource.data.status == 'Pending Approvals'
+        && resource.data.managerApproval.status == 'approved'
+        && resource.data.get('approvalDirectorId', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvalDirectorId', 'approvalDirectorName', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.approvalDirectorId is string
+        && request.resource.data.approvalDirectorId != request.auth.uid
+        && request.resource.data.approvalDirectorId != resource.data.requestedByUserId
+        && get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.role == 'management'
+        && get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.isActive == true
+        && request.resource.data.approvalDirectorName == get(/databases/$(database)/documents/users/$(request.resource.data.approvalDirectorId)).data.fullName;
+    }
+
+    match /purchaseRequisitionCounters/{year} {
+      function canAllocateNumber() {
+        return hasRole([
+          'officer', 'officer in charge', 'manager_officer',
+          'manager/officer', 'manager', 'management', 'accounts', 'super_user'
+        ]);
+      }
+      allow get: if canAllocateNumber();
+      allow create: if canAllocateNumber()
+        && request.resource.data.keys().hasOnly(['lastNumber'])
+        && request.resource.data.lastNumber == 1;
+      allow update: if canAllocateNumber()
+        && request.resource.data.keys().hasOnly(['lastNumber'])
+        && request.resource.data.lastNumber is int
+        && request.resource.data.lastNumber == resource.data.lastNumber + 1;
+    }
+    match /users/{userId} {
+      allow read: if isSuperUser()
+        || (hasRole(['manager', 'management', 'manager_officer', 'manager/officer'])
+          && resource.data.role == 'management' && resource.data.isActive == true)
+        || (isSignedIn() && request.auth.uid == userId)
+        || (hasRole(['officer', 'manager_officer']) && isDriverProfile())
+        || (isActiveUser()
+          && resource.data.department == currentUserProfile().data.department
+          && resource.data.role in ['manager', 'management', 'manager_officer', 'manager/officer']);
+
+      allow create, update, delete: if isSuperUser();
+    }
+
+    match /waybills/{waybillId} {
+      allow read: if canReadWaybill();
+      allow create: if canCreateWaybill();
+      allow update: if canUpdateWaybill();
+      allow delete: if isSuperUser();
+    }
+
+    match /counters/{counterId} {
+      allow read, update, create: if hasRole([
+        'officer',
+        'manager_officer',
+        'super_user'
+      ]);
+
+      allow delete: if isSuperUser();
+    }
+
+    match /appStats/drivers {
+      allow read: if hasRole([
+        'officer',
+        'manager_officer',
+        'super_user'
+      ]);
+
+      allow create, update, delete: if isSuperUser();
+    }
+
+    match /appStats/{statsId} {
+      allow read: if hasRole([
+        'accounts',
+        'management',
+        'manager',
+        'manager_officer',
+        'super_user'
+      ]);
+
+      allow create, update: if hasRole([
+        'accounts',
+        'officer',
+        'manager_officer',
+        'driver',
+        'super_user'
+      ]);
+
+      allow delete: if isSuperUser();
+    }
+
+    match /users/{userId}/stats/{statId} {
+      allow read: if isActiveUser()
+        && (
+          request.auth.uid == userId
+          || hasRole([
+            'management',
+            'manager',
+            'manager_officer',
+            'super_user'
+          ])
+        );
+
+      allow create, update: if isActiveUser();
+      allow delete: if isSuperUser();
+    }
+
+    match /appSettings/{settingId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isSuperUser();
+    }
+  }
+}
